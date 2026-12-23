@@ -1,7 +1,6 @@
-extends SceneTree
+class_name SerializerTest
+extends GdUnitTestSuite
 
-var _passed: int = 0
-var _failed: int = 0
 var _captured_errors: Array[String] = []
 
 
@@ -258,14 +257,6 @@ func _on_error(msg: String) -> void:
 	_captured_errors.append(msg)
 
 
-func _assert(cond: bool, label: String) -> void:
-	if cond:
-		_passed += 1
-	else:
-		_failed += 1
-		printerr("FAIL: ", label)
-
-
 func _bytes_to_hex(bytes: PackedByteArray) -> String:
 	var parts: PackedStringArray = []
 	for b in bytes:
@@ -280,32 +271,23 @@ func _hex_to_bytes(hex: String) -> PackedByteArray:
 	return bytes
 
 
-func _init() -> void:
+func before_test() -> void:
+	_captured_errors.clear()
 	Serializer.ERROR_HANDLER = Callable(self, "_on_error")
-	Serializer.LOG_ERRORS = true
-
-	_test_happy_path_primitives()
-	_test_happy_path_composed()
-	_test_empty_marker_struct()
-	_test_wire_example_1_player_move()
-	_test_wire_example_2_inventory_action()
-	_test_adversarial_decode()
-	_test_write_guardrails()
-	_test_error_handler_and_logging()
-	_test_type_desc_validation()
-	_test_action_migration()
-
-	# Restore defaults
-	Serializer.ERROR_HANDLER = null
 	Serializer.LOG_ERRORS = true
 	Serializer.MAX_PACKET_SIZE_BYTES = 65536
 	Serializer.MAX_NESTING_DEPTH = 16
 
-	print("Serializer tests finished: %d passed, %d failed" % [_passed, _failed])
-	quit(0 if _failed == 0 else 1)
+
+func after_test() -> void:
+	Serializer.ERROR_HANDLER = null
+	Serializer.LOG_ERRORS = true
+	Serializer.MAX_PACKET_SIZE_BYTES = 65536
+	Serializer.MAX_NESTING_DEPTH = 16
+	_captured_errors.clear()
 
 
-func _test_happy_path_primitives() -> void:
+func test_happy_path_primitives() -> void:
 	var src := AllPrimitivesStruct.new()
 	src.b_false = false
 	src.b_true = true
@@ -328,24 +310,31 @@ func _test_happy_path_primitives() -> void:
 	src.e = SampleEnum.FALL
 
 	var bytes = Serializer.encode(src)
-	_assert(bytes is PackedByteArray, "AllPrimitives encode returns PackedByteArray")
+	assert_bool(bytes is PackedByteArray).override_failure_message("AllPrimitives encode returns PackedByteArray").is_true()
 	var dst: AllPrimitivesStruct = Serializer.decode(bytes, AllPrimitivesStruct)
-	_assert(dst != null, "AllPrimitives decode non-null")
-	_assert(dst.b_false == false and dst.b_true == true, "bool round-trip")
-	_assert(dst.i_zero == 0 and dst.i_neg == src.i_neg, "int negative/zero round-trip")
-	_assert(dst.i_min == src.i_min and dst.i_max == src.i_max, "int64 min/max round-trip")
-	_assert(dst.f_zero == 0.0 and dst.f_neg == -42.5 and dst.f_pi == src.f_pi, "float round-trip")
-	_assert(dst.s_empty == "" and dst.s_ascii == src.s_ascii and dst.s_utf8 == src.s_utf8, "string & utf8 emoji round-trip")
-	_assert(dst.v2 == src.v2, "Vector2 round-trip")
-	_assert(dst.v3 == src.v3, "Vector3 round-trip")
-	_assert(dst.v2i == src.v2i, "Vector2i round-trip")
-	_assert(dst.v3i == src.v3i, "Vector3i round-trip")
-	_assert(dst.q.is_equal_approx(src.q), "Quaternion round-trip")
-	_assert(dst.c.is_equal_approx(src.c), "Color round-trip")
-	_assert(dst.e == SampleEnum.FALL, "Enum round-trip")
+	assert_object(dst).override_failure_message("AllPrimitives decode non-null").is_not_null()
+	assert_bool(dst.b_false).override_failure_message("bool false round-trip").is_false()
+	assert_bool(dst.b_true).override_failure_message("bool true round-trip").is_true()
+	assert_int(dst.i_zero).override_failure_message("int zero round-trip").is_equal(0)
+	assert_int(dst.i_neg).override_failure_message("int negative round-trip").is_equal(src.i_neg)
+	assert_int(dst.i_min).override_failure_message("int64 min round-trip").is_equal(src.i_min)
+	assert_int(dst.i_max).override_failure_message("int64 max round-trip").is_equal(src.i_max)
+	assert_float(dst.f_zero).override_failure_message("float zero round-trip").is_equal(0.0)
+	assert_float(dst.f_neg).override_failure_message("float neg round-trip").is_equal(-42.5)
+	assert_float(dst.f_pi).override_failure_message("float pi round-trip").is_equal(src.f_pi)
+	assert_str(dst.s_empty).override_failure_message("empty string round-trip").is_equal("")
+	assert_str(dst.s_ascii).override_failure_message("ascii string round-trip").is_equal(src.s_ascii)
+	assert_str(dst.s_utf8).override_failure_message("utf8 emoji string round-trip").is_equal(src.s_utf8)
+	assert_that(dst.v2).override_failure_message("Vector2 round-trip").is_equal(src.v2)
+	assert_that(dst.v3).override_failure_message("Vector3 round-trip").is_equal(src.v3)
+	assert_that(dst.v2i).override_failure_message("Vector2i round-trip").is_equal(src.v2i)
+	assert_that(dst.v3i).override_failure_message("Vector3i round-trip").is_equal(src.v3i)
+	assert_bool(dst.q.is_equal_approx(src.q)).override_failure_message("Quaternion round-trip").is_true()
+	assert_bool(dst.c.is_equal_approx(src.c)).override_failure_message("Color round-trip").is_true()
+	assert_int(dst.e).override_failure_message("Enum round-trip").is_equal(SampleEnum.FALL)
 
 
-func _test_happy_path_composed() -> void:
+func test_happy_path_composed() -> void:
 	# Present optionals + populated collections
 	var pkt := ComposedPacket.new()
 	pkt.opt_int = 42
@@ -369,19 +358,19 @@ func _test_happy_path_composed() -> void:
 	pkt.enum_val_field = SampleEnum.RUN
 
 	var bytes = Serializer.encode(pkt)
-	_assert(bytes is PackedByteArray, "ComposedPacket encode ok")
+	assert_bool(bytes is PackedByteArray).override_failure_message("ComposedPacket encode ok").is_true()
 	var decoded: ComposedPacket = Serializer.decode(bytes, ComposedPacket)
-	_assert(decoded != null, "ComposedPacket decode ok")
-	_assert(decoded.opt_int == 42, "Optional(int) present")
-	_assert(decoded.opt_struct != null and decoded.opt_struct.tag == "alpha" and decoded.opt_struct.score == 100, "Optional(Struct) present")
-	_assert(decoded.opt_union is DropAction and (decoded.opt_union as DropAction).item_id == 99, "Optional(Union) present")
-	_assert(decoded.mid != null and decoded.mid.flag == true and decoded.mid.inner.tag == "beta", "Nested 3-level struct")
-	_assert(decoded.typed_ints == [1, 2, -3], "Typed Array[int] round-trip")
-	_assert(decoded.dict_str_arr.has("group") and decoded.dict_str_arr["group"].size() == 2, "Dict(String, Array(Struct))")
-	_assert(decoded.dict_str_arr["group"][1].score == -7, "Dict inner struct field")
-	_assert(decoded.dict_str_arr["empty"].size() == 0, "Dict empty inner array")
-	_assert(decoded.typed_dict == {"a": 1, "b": -2}, "Typed Dictionary[String, int]")
-	_assert(decoded.enum_val_field == SampleEnum.RUN, "Enum descriptor round-trip")
+	assert_object(decoded).override_failure_message("ComposedPacket decode ok").is_not_null()
+	assert_that(decoded.opt_int).override_failure_message("Optional(int) present").is_equal(42)
+	assert_bool(decoded.opt_struct != null and decoded.opt_struct.tag == "alpha" and decoded.opt_struct.score == 100).override_failure_message("Optional(Struct) present").is_true()
+	assert_bool(decoded.opt_union is DropAction and (decoded.opt_union as DropAction).item_id == 99).override_failure_message("Optional(Union) present").is_true()
+	assert_bool(decoded.mid != null and decoded.mid.flag == true and decoded.mid.inner.tag == "beta").override_failure_message("Nested 3-level struct").is_true()
+	assert_bool(decoded.typed_ints == [1, 2, -3]).override_failure_message("Typed Array[int] round-trip").is_true()
+	assert_bool(decoded.dict_str_arr.has("group") and decoded.dict_str_arr["group"].size() == 2).override_failure_message("Dict(String, Array(Struct))").is_true()
+	assert_int(decoded.dict_str_arr["group"][1].score).override_failure_message("Dict inner struct field").is_equal(-7)
+	assert_int(decoded.dict_str_arr["empty"].size()).override_failure_message("Dict empty inner array").is_equal(0)
+	assert_bool(decoded.typed_dict == {"a": 1, "b": -2}).override_failure_message("Typed Dictionary[String, int]").is_true()
+	assert_int(decoded.enum_val_field).override_failure_message("Enum descriptor round-trip").is_equal(SampleEnum.RUN)
 
 	# Null optionals + empty collections
 	var pkt2 := ComposedPacket.new()
@@ -397,22 +386,26 @@ func _test_happy_path_composed() -> void:
 	pkt2.enum_val_field = SampleEnum.IDLE
 
 	var bytes2 = Serializer.encode(pkt2)
-	_assert(bytes2 is PackedByteArray, "ComposedPacket null/empty encode ok")
+	assert_bool(bytes2 is PackedByteArray).override_failure_message("ComposedPacket null/empty encode ok").is_true()
 	var decoded2: ComposedPacket = Serializer.decode(bytes2, ComposedPacket)
-	_assert(decoded2 != null, "ComposedPacket null/empty decode ok")
-	_assert(decoded2.opt_int == null and decoded2.opt_struct == null and decoded2.opt_union == null, "Optional null states")
-	_assert(decoded2.typed_ints.is_empty() and decoded2.dict_str_arr.is_empty() and decoded2.typed_dict.is_empty(), "Empty collections")
+	assert_object(decoded2).override_failure_message("ComposedPacket null/empty decode ok").is_not_null()
+	assert_that(decoded2.opt_int).override_failure_message("Optional(int) null").is_null()
+	assert_object(decoded2.opt_struct).override_failure_message("Optional(Struct) null").is_null()
+	assert_object(decoded2.opt_union).override_failure_message("Optional(Union) null").is_null()
+	assert_bool(decoded2.typed_ints.is_empty()).override_failure_message("Empty typed_ints").is_true()
+	assert_bool(decoded2.dict_str_arr.is_empty()).override_failure_message("Empty dict_str_arr").is_true()
+	assert_bool(decoded2.typed_dict.is_empty()).override_failure_message("Empty typed_dict").is_true()
 
 
-func _test_empty_marker_struct() -> void:
+func test_empty_marker_struct() -> void:
 	var marker := EmptyStruct.new()
 	var bytes = Serializer.encode(marker)
-	_assert(bytes is PackedByteArray and (bytes as PackedByteArray).size() == 0, "EmptyStruct encodes to 0-byte PackedByteArray (not null)")
+	assert_bool(bytes is PackedByteArray and (bytes as PackedByteArray).size() == 0).override_failure_message("EmptyStruct encodes to 0-byte PackedByteArray (not null)").is_true()
 	var decoded = Serializer.decode(bytes, EmptyStruct)
-	_assert(decoded is EmptyStruct, "EmptyStruct decodes from 0 bytes")
+	assert_bool(decoded is EmptyStruct).override_failure_message("EmptyStruct decodes from 0 bytes").is_true()
 
 
-func _test_wire_example_1_player_move() -> void:
+func test_wire_example_1_player_move() -> void:
 	var pkt := PlayerMovePacket.new()
 	pkt.tick = 1024
 	pkt.position = Vector3(1.0, 0.0, -2.0)
@@ -420,14 +413,14 @@ func _test_wire_example_1_player_move() -> void:
 
 	var bytes = Serializer.encode(pkt)
 	var expected_hex := "00 04 00 00 00 00 00 00 00 00 80 3F 00 00 00 00 00 00 00 C0 01"
-	_assert(bytes is PackedByteArray and (bytes as PackedByteArray).size() == 21, "Example 1 size == 21")
-	_assert(_bytes_to_hex(bytes) == expected_hex, "Example 1 exact hex match (got %s)" % _bytes_to_hex(bytes))
+	assert_bool(bytes is PackedByteArray and (bytes as PackedByteArray).size() == 21).override_failure_message("Example 1 size == 21").is_true()
+	assert_str(_bytes_to_hex(bytes)).override_failure_message("Example 1 exact hex match").is_equal(expected_hex)
 
 	var decoded: PlayerMovePacket = Serializer.decode(_hex_to_bytes(expected_hex), PlayerMovePacket)
-	_assert(decoded != null and decoded.tick == 1024 and decoded.position == Vector3(1.0, 0.0, -2.0) and decoded.is_sprinting == true, "Example 1 decode from spec hex")
+	assert_bool(decoded != null and decoded.tick == 1024 and decoded.position == Vector3(1.0, 0.0, -2.0) and decoded.is_sprinting == true).override_failure_message("Example 1 decode from spec hex").is_true()
 
 
-func _test_wire_example_2_inventory_action() -> void:
+func test_wire_example_2_inventory_action() -> void:
 	var pkt := InventoryActionPacket.new()
 	pkt.label = "Hi"
 	var use_act := UseAction.new()
@@ -437,68 +430,68 @@ func _test_wire_example_2_inventory_action() -> void:
 
 	var bytes = Serializer.encode(pkt)
 	var expected_hex := "01 02 00 00 00 48 69 01 03 00 00 00 00 00 00 00 02 00 00 00 01 00 00 00 0A 00 00 00 00 00 00 00 00 00 00 00"
-	_assert(bytes is PackedByteArray and (bytes as PackedByteArray).size() == 36, "Example 2 size == 36")
-	_assert(_bytes_to_hex(bytes) == expected_hex, "Example 2 exact hex match (got %s)" % _bytes_to_hex(bytes))
+	assert_bool(bytes is PackedByteArray and (bytes as PackedByteArray).size() == 36).override_failure_message("Example 2 size == 36").is_true()
+	assert_str(_bytes_to_hex(bytes)).override_failure_message("Example 2 exact hex match").is_equal(expected_hex)
 
 	var decoded: InventoryActionPacket = Serializer.decode(_hex_to_bytes(expected_hex), InventoryActionPacket)
-	_assert(decoded != null and decoded.label == "Hi" and decoded.action is UseAction and (decoded.action as UseAction).slot_index == 3, "Example 2 decode fields")
-	_assert(decoded.slots == [[10], []], "Example 2 nested slots")
+	assert_bool(decoded != null and decoded.label == "Hi" and decoded.action is UseAction and (decoded.action as UseAction).slot_index == 3).override_failure_message("Example 2 decode fields").is_true()
+	assert_bool(decoded.slots == [[10], []]).override_failure_message("Example 2 nested slots").is_true()
 
 	# Null label variant (30 bytes)
 	pkt.label = null
 	var null_bytes = Serializer.encode(pkt)
-	_assert(null_bytes is PackedByteArray and (null_bytes as PackedByteArray).size() == 30, "Example 2 null label size == 30")
-	_assert(null_bytes[0] == 0, "Example 2 null label flag == 0")
+	assert_bool(null_bytes is PackedByteArray and (null_bytes as PackedByteArray).size() == 30).override_failure_message("Example 2 null label size == 30").is_true()
+	assert_int(null_bytes[0]).override_failure_message("Example 2 null label flag == 0").is_equal(0)
 	var decoded_null: InventoryActionPacket = Serializer.decode(null_bytes, InventoryActionPacket)
-	_assert(decoded_null != null and decoded_null.label == null and decoded_null.action is UseAction, "Example 2 null label decode")
+	assert_bool(decoded_null != null and decoded_null.label == null and decoded_null.action is UseAction).override_failure_message("Example 2 null label decode").is_true()
 
 
-func _test_adversarial_decode() -> void:
+func test_adversarial_decode() -> void:
 	# Empty buffer for non-empty struct
-	_assert(Serializer.decode(PackedByteArray(), PlayerMovePacket) == null, "Empty buffer rejected")
+	assert_that(Serializer.decode(PackedByteArray(), PlayerMovePacket)).override_failure_message("Empty buffer rejected").is_null()
 
 	# Packet exceeding MAX_PACKET_SIZE_BYTES by 1
 	var oversized := PackedByteArray()
 	oversized.resize(Serializer.MAX_PACKET_SIZE_BYTES + 1)
-	_assert(Serializer.decode(oversized, EmptyStruct) == null, "Oversized packet rejected")
+	assert_that(Serializer.decode(oversized, EmptyStruct)).override_failure_message("Oversized packet rejected").is_null()
 
 	# Truncation of valid packet by 1 byte
 	var move := PlayerMovePacket.new()
 	move.tick = 5
 	var move_bytes: PackedByteArray = Serializer.encode(move)
-	_assert(Serializer.decode(move_bytes.slice(0, move_bytes.size() - 1), PlayerMovePacket) == null, "Truncated PlayerMovePacket rejected")
+	assert_that(Serializer.decode(move_bytes.slice(0, move_bytes.size() - 1), PlayerMovePacket)).override_failure_message("Truncated PlayerMovePacket rejected").is_null()
 
 	# Trailing garbage
 	var with_garbage := move_bytes.duplicate()
 	with_garbage.append(0x00)
-	_assert(Serializer.decode(with_garbage, PlayerMovePacket) == null, "Trailing garbage rejected")
+	assert_that(Serializer.decode(with_garbage, PlayerMovePacket)).override_failure_message("Trailing garbage rejected").is_null()
 
 	# Bool bytes 2 and 255
-	_assert(Serializer.decode(PackedByteArray([2]), SingleBool) == null, "Bool 2 rejected")
-	_assert(Serializer.decode(PackedByteArray([255]), SingleBool) == null, "Bool 255 rejected")
+	assert_that(Serializer.decode(PackedByteArray([2]), SingleBool)).override_failure_message("Bool 2 rejected").is_null()
+	assert_that(Serializer.decode(PackedByteArray([255]), SingleBool)).override_failure_message("Bool 255 rejected").is_null()
 
 	# Optional flag 2
-	_assert(Serializer.decode(PackedByteArray([2]), SingleOptInt) == null, "Optional flag 2 rejected")
+	assert_that(Serializer.decode(PackedByteArray([2]), SingleOptInt)).override_failure_message("Optional flag 2 rejected").is_null()
 
 	# NaN / +Inf / -Inf in float, Vector2, Vector3, Quaternion, Color
 	for bad_f in [NAN, INF, -INF]:
 		var fb := StreamPeerBuffer.new()
 		fb.big_endian = false
 		fb.put_double(bad_f)
-		_assert(Serializer.decode(fb.data_array, SingleFloat) == null, "Bad float rejected: %s" % str(bad_f))
+		assert_that(Serializer.decode(fb.data_array, SingleFloat)).override_failure_message("Bad float rejected: %s" % str(bad_f)).is_null()
 
 		var v2b := StreamPeerBuffer.new()
 		v2b.big_endian = false
 		v2b.put_float(0.0)
 		v2b.put_float(bad_f)
-		_assert(Serializer.decode(v2b.data_array, SingleVec2) == null, "Bad Vector2 rejected: %s" % str(bad_f))
+		assert_that(Serializer.decode(v2b.data_array, SingleVec2)).override_failure_message("Bad Vector2 rejected: %s" % str(bad_f)).is_null()
 
 		var v3b := StreamPeerBuffer.new()
 		v3b.big_endian = false
 		v3b.put_float(0.0)
 		v3b.put_float(bad_f)
 		v3b.put_float(0.0)
-		_assert(Serializer.decode(v3b.data_array, SingleVec3) == null, "Bad Vector3 rejected: %s" % str(bad_f))
+		assert_that(Serializer.decode(v3b.data_array, SingleVec3)).override_failure_message("Bad Vector3 rejected: %s" % str(bad_f)).is_null()
 
 		var qb := StreamPeerBuffer.new()
 		qb.big_endian = false
@@ -506,7 +499,7 @@ func _test_adversarial_decode() -> void:
 		qb.put_float(0.0)
 		qb.put_float(bad_f)
 		qb.put_float(1.0)
-		_assert(Serializer.decode(qb.data_array, SingleQuat) == null, "Bad Quaternion rejected: %s" % str(bad_f))
+		assert_that(Serializer.decode(qb.data_array, SingleQuat)).override_failure_message("Bad Quaternion rejected: %s" % str(bad_f)).is_null()
 
 		var cb := StreamPeerBuffer.new()
 		cb.big_endian = false
@@ -514,7 +507,7 @@ func _test_adversarial_decode() -> void:
 		cb.put_float(1.0)
 		cb.put_float(1.0)
 		cb.put_float(bad_f)
-		_assert(Serializer.decode(cb.data_array, SingleColor) == null, "Bad Color rejected: %s" % str(bad_f))
+		assert_that(Serializer.decode(cb.data_array, SingleColor)).override_failure_message("Bad Color rejected: %s" % str(bad_f)).is_null()
 
 	# Invalid UTF-8 sequences
 	var bad_utf8_cases := [
@@ -528,29 +521,29 @@ func _test_adversarial_decode() -> void:
 		sb.big_endian = false
 		sb.put_u32(bad_raw.size())
 		sb.put_data(bad_raw)
-		_assert(Serializer.decode(sb.data_array, SingleString) == null, "Invalid UTF-8 rejected: %s" % _bytes_to_hex(bad_raw))
+		assert_that(Serializer.decode(sb.data_array, SingleString)).override_failure_message("Invalid UTF-8 rejected: %s" % _bytes_to_hex(bad_raw)).is_null()
 
 	# Out-of-range enum
 	var eb := StreamPeerBuffer.new()
 	eb.big_endian = false
 	eb.put_32(999)
-	_assert(Serializer.decode(eb.data_array, Action) == null, "Out-of-range enum rejected")
+	assert_that(Serializer.decode(eb.data_array, Action)).override_failure_message("Out-of-range enum rejected").is_null()
 
 	# Out-of-range union tag
 	var inv_bad_union := _hex_to_bytes("01 02 00 00 00 48 69 05 03 00 00 00 00 00 00 00 02 00 00 00 01 00 00 00 0A 00 00 00 00 00 00 00 00 00 00 00")
-	_assert(Serializer.decode(inv_bad_union, InventoryActionPacket) == null, "Invalid union tag rejected")
+	assert_that(Serializer.decode(inv_bad_union, InventoryActionPacket)).override_failure_message("Invalid union tag rejected").is_null()
 
 	# Allocation bomb: String
 	var bomb_str := _hex_to_bytes("FF FF FF 7F 41 42 43 44")
-	_assert(Serializer.decode(bomb_str, SingleString) == null, "String allocation bomb rejected")
+	assert_that(Serializer.decode(bomb_str, SingleString)).override_failure_message("String allocation bomb rejected").is_null()
 
 	# Allocation bomb: Array (spec Example 3.1)
 	var bomb_arr := _hex_to_bytes("FF FF FF 7F 00 00 00 00")
-	_assert(Serializer.decode(bomb_arr, SingleArrayInt) == null, "Array allocation bomb rejected")
+	assert_that(Serializer.decode(bomb_arr, SingleArrayInt)).override_failure_message("Array allocation bomb rejected").is_null()
 
 	# Allocation bomb: Dictionary
 	var bomb_dict := _hex_to_bytes("05 00 00 00 00 00 00 00 00")
-	_assert(Serializer.decode(bomb_dict, DictIntBoolPacket) == null, "Dictionary allocation bomb rejected")
+	assert_that(Serializer.decode(bomb_dict, DictIntBoolPacket)).override_failure_message("Dictionary allocation bomb rejected").is_null()
 
 	# Duplicate dictionary key (spec Example 3.4)
 	var dup_dict := StreamPeerBuffer.new()
@@ -560,7 +553,7 @@ func _test_adversarial_decode() -> void:
 	dup_dict.put_u8(1)
 	dup_dict.put_64(5)
 	dup_dict.put_u8(0)
-	_assert(Serializer.decode(dup_dict.data_array, DictIntBoolPacket) == null, "Duplicate dictionary key rejected")
+	assert_that(Serializer.decode(dup_dict.data_array, DictIntBoolPacket)).override_failure_message("Duplicate dictionary key rejected").is_null()
 
 	# Deeply nested recursive union exceeding MAX_NESTING_DEPTH
 	var deep := StreamPeerBuffer.new()
@@ -569,78 +562,75 @@ func _test_adversarial_decode() -> void:
 		deep.put_u8(1) # Optional present
 		deep.put_u8(0) # Union tag 0 -> RecursiveNode
 	deep.put_u8(0) # Optional null terminator
-	_assert(Serializer.decode(deep.data_array, RecursiveNode) == null, "Excessive nesting depth on decode rejected")
+	assert_that(Serializer.decode(deep.data_array, RecursiveNode)).override_failure_message("Excessive nesting depth on decode rejected").is_null()
 
 
-func _test_write_guardrails() -> void:
+func test_write_guardrails() -> void:
 	# Null non-optional struct, union, array, dictionary
-	_assert(Serializer.encode(NonOptionalStructHolder.new()) == null, "Null non-optional struct rejected on write")
-	_assert(Serializer.encode(NonOptionalUnionHolder.new()) == null, "Null non-optional union rejected on write")
-	_assert(Serializer.encode(BadArrayHolder.new()) == null, "Null non-optional array rejected on write")
-	_assert(Serializer.encode(BadDictHolder.new()) == null, "Null non-optional dict rejected on write")
+	assert_that(Serializer.encode(NonOptionalStructHolder.new())).override_failure_message("Null non-optional struct rejected on write").is_null()
+	assert_that(Serializer.encode(NonOptionalUnionHolder.new())).override_failure_message("Null non-optional union rejected on write").is_null()
+	assert_that(Serializer.encode(BadArrayHolder.new())).override_failure_message("Null non-optional array rejected on write").is_null()
+	assert_that(Serializer.encode(BadDictHolder.new())).override_failure_message("Null non-optional dict rejected on write").is_null()
 
 	# NaN / Inf float & vector
 	var sf := SingleFloat.new()
 	sf.val = NAN
-	_assert(Serializer.encode(sf) == null, "NaN float rejected on write")
+	assert_that(Serializer.encode(sf)).override_failure_message("NaN float rejected on write").is_null()
 	sf.val = INF
-	_assert(Serializer.encode(sf) == null, "INF float rejected on write")
+	assert_that(Serializer.encode(sf)).override_failure_message("INF float rejected on write").is_null()
 	var sv3 := SingleVec3.new()
 	sv3.val = Vector3(0.0, -INF, 0.0)
-	_assert(Serializer.encode(sv3) == null, "-INF Vector3 rejected on write")
+	assert_that(Serializer.encode(sv3)).override_failure_message("-INF Vector3 rejected on write").is_null()
 
 	# Invalid enum integer
 	var bad_action := Action.new(999 as Action.Name)
-	_assert(Serializer.encode(bad_action) == null, "Invalid enum value rejected on write")
+	assert_that(Serializer.encode(bad_action)).override_failure_message("Invalid enum value rejected on write").is_null()
 
 	# Struct not in union allow-list
 	var inv := InventoryActionPacket.new()
 	inv.action = UnlistedAction.new()
-	_assert(Serializer.encode(inv) == null, "Unlisted union struct rejected on write")
+	assert_that(Serializer.encode(inv)).override_failure_message("Unlisted union struct rejected on write").is_null()
 
 	# Circular struct reference caught by MAX_NESTING_DEPTH
 	var node := RecursiveNode.new()
 	node.child = node
-	_assert(Serializer.encode(node) == null, "Circular reference rejected on write")
+	assert_that(Serializer.encode(node)).override_failure_message("Circular reference rejected on write").is_null()
 
 	# Payload larger than MAX_PACKET_SIZE_BYTES
 	var big := SingleString.new()
 	big.val = "A".repeat(Serializer.MAX_PACKET_SIZE_BYTES)
-	_assert(Serializer.encode(big) == null, "Oversized payload rejected on write")
+	assert_that(Serializer.encode(big)).override_failure_message("Oversized payload rejected on write").is_null()
 
 	# Null / non-SerializableStruct passed to encode
-	_assert(Serializer.encode(null) == null, "Null root rejected on encode")
-	_assert(Serializer.encode(RefCounted.new()) == null, "Non-SerializableStruct root rejected on encode")
+	assert_that(Serializer.encode(null)).override_failure_message("Null root rejected on encode").is_null()
+	assert_that(Serializer.encode(RefCounted.new())).override_failure_message("Non-SerializableStruct root rejected on encode").is_null()
 
 
-func _test_error_handler_and_logging() -> void:
+func test_error_handler_and_logging() -> void:
 	_captured_errors.clear()
 	Serializer.ERROR_HANDLER = Callable(self, "_on_error")
 	Serializer.decode(PackedByteArray(), PlayerMovePacket)
-	_assert(_captured_errors.size() == 1, "ERROR_HANDLER receives failure reason")
+	assert_int(_captured_errors.size()).override_failure_message("ERROR_HANDLER receives failure reason").is_equal(1)
 
 	_captured_errors.clear()
 	Serializer.ERROR_HANDLER = null
 	Serializer.LOG_ERRORS = false
-	_assert(Serializer.decode(PackedByteArray(), PlayerMovePacket) == null, "Decode fails silently when LOG_ERRORS is false")
-	Serializer.LOG_ERRORS = true
-	Serializer.ERROR_HANDLER = Callable(self, "_on_error")
+	assert_that(Serializer.decode(PackedByteArray(), PlayerMovePacket)).override_failure_message("Decode fails silently when LOG_ERRORS is false").is_null()
 
 
-func _test_type_desc_validation() -> void:
-	print("Note: The next 5 [TypeDesc] push_error lines are expected from invalid-descriptor tests.")
-	_assert(TypeDesc.optional(TypeDesc.optional(TypeDesc.INT)) == null, "Double optional rejected")
-	_assert(TypeDesc.dictionary(TypeDesc.struct_type(InnerStruct), TypeDesc.INT) == null, "Struct dict key rejected")
-	_assert(TypeDesc.union([DropAction, DropAction]) == null, "Duplicate union script rejected")
-	_assert(TypeDesc.union([]) == null, "Empty union rejected")
-	_assert(TypeDesc.enum_type([]) == null, "Empty enum rejected")
+func test_type_desc_validation() -> void:
+	assert_that(TypeDesc.optional(TypeDesc.optional(TypeDesc.INT))).override_failure_message("Double optional rejected").is_null()
+	assert_that(TypeDesc.dictionary(TypeDesc.struct_type(InnerStruct), TypeDesc.INT)).override_failure_message("Struct dict key rejected").is_null()
+	assert_that(TypeDesc.union([DropAction, DropAction])).override_failure_message("Duplicate union script rejected").is_null()
+	assert_that(TypeDesc.union([])).override_failure_message("Empty union rejected").is_null()
+	assert_that(TypeDesc.enum_type([])).override_failure_message("Empty enum rejected").is_null()
 
 
-func _test_action_migration() -> void:
+func test_action_migration() -> void:
 	for enum_name in Action.Name.keys():
 		var val: Action.Name = Action.Name[enum_name]
 		var a := Action.new(val)
 		var bytes = Serializer.encode(a)
-		_assert(bytes is PackedByteArray and (bytes as PackedByteArray).size() == 4, "Action(%s) encodes to 4 bytes" % enum_name)
+		assert_bool(bytes is PackedByteArray and (bytes as PackedByteArray).size() == 4).override_failure_message("Action(%s) encodes to 4 bytes" % enum_name).is_true()
 		var decoded: Action = Serializer.decode(bytes, Action)
-		_assert(decoded != null and decoded.name == val, "Action(%s) round-trip" % enum_name)
+		assert_bool(decoded != null and decoded.name == val).override_failure_message("Action(%s) round-trip" % enum_name).is_true()

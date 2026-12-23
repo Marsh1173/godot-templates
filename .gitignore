@@ -15,3 +15,6 @@ export_presets.cfg
 !/addons/godotsteam/win64/**
 !/addons/godotsteam/linux64
 !/addons/godotsteam/linux64/**
+
+# GdUnit4 generated test reports
+/reports/
