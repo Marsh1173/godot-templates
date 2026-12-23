@@ -7,100 +7,92 @@ const PLAYER_ENTRY = preload("uid://birt6wunr6sbl")
 @onready var start_button: Button = $CenterContainer/VBoxContainer/ActionButtons/StartButton
 @onready var player_entry_container: Control = $CenterContainer/VBoxContainer/PlayerEntryContainer
 
-var lobby_manager: LobbyManager
-var network_manager: NetworkManager
+var lobby_service: LobbyService
+var _migrating: bool = false
+var _entries_by_steam_id: Dictionary[int, PlayerEntry] = {}
 
-var lobby_id: int = -1
+func _ready() -> void:
+	lobby_service = AppOrchestrator.get_or_error(self).lobby_service
 
-func _ready():
-	var orchestrator: AppOrchestrator = AppOrchestrator.get_or_error(self)
-	lobby_manager = orchestrator.lobby_manager
-	network_manager = orchestrator.network_manager
+	leave_button.pressed.connect(_on_leave_pressed)
+	start_button.pressed.connect(_on_start_pressed)
 
-	leave_button.pressed.connect(_leave_lobby)
-	start_button.pressed.connect(_start_game_as_host)
-	lobby_manager.lobby_data_changed.connect(_on_lobby_data_changed)
-	
-	if network_manager != null:
-		network_manager.peer_connected.connect(func(_id): _update_player_statuses())
-		network_manager.peer_disconnected.connect(func(_id): _update_player_statuses())
-		network_manager.connected_to_server.connect(_update_player_statuses)
+	lobby_service.member_joined.connect(_on_member_joined)
+	lobby_service.member_updated.connect(_on_member_updated)
+	lobby_service.member_left.connect(_on_member_left)
+	lobby_service.host_migration_started.connect(_on_host_migration_started)
+	lobby_service.host_migration_completed.connect(_on_host_migration_completed)
+	lobby_service.operation_failed.connect(_on_operation_failed)
 
-func load_lobby_to_ui(_lobby_id: int):
-	lobby_id = _lobby_id
-	_create_player_list()
+func load_lobby_to_ui(_info: LobbyInfo) -> void:
+	_migrating = false
+	_rebuild_player_list()
 
-func _on_lobby_data_changed(updated_lobby_id: int, _member_id: int):
-	if updated_lobby_id != lobby_id:
-		return
-	_create_player_list()
-
-func _create_player_list():
+func _rebuild_player_list() -> void:
+	_entries_by_steam_id.clear()
 	for child in player_entry_container.get_children():
 		child.queue_free()
-	
-	var num_lobby_members: int = Steam.getNumLobbyMembers(lobby_id)
-	for player_index in range(0, num_lobby_members):
-		var player_entry := PLAYER_ENTRY.instantiate()
-		var player_id = Steam.getLobbyMemberByIndex(lobby_id, player_index)
-		player_entry_container.add_child(player_entry)
-		player_entry._ready_with_data(player_id)
-		player_entry.is_peer_connected = lobby_manager.is_member_connected(player_id)
-	
+
+	# Initial roster is already populated when lobby_entered fires.
+	for member: LobbyMember in lobby_service.members:
+		_add_member_entry(member)
 	_update_start_button()
 
-func _update_player_statuses():
-	for child in player_entry_container.get_children():
-		if child is PlayerEntry and not child.is_queued_for_deletion():
-			child.is_peer_connected = lobby_manager.is_member_connected(child.player_id)
+func _add_member_entry(member: LobbyMember) -> void:
+	if _entries_by_steam_id.has(member.steam_id):
+		_entries_by_steam_id[member.steam_id].update_from_member(member)
+		return
+	var player_entry: PlayerEntry = PLAYER_ENTRY.instantiate()
+	player_entry_container.add_child(player_entry)
+	player_entry.update_from_member(member)
+	_entries_by_steam_id[member.steam_id] = player_entry
+
+func _on_member_joined(member: LobbyMember) -> void:
+	_add_member_entry(member)
 	_update_start_button()
 
-func _update_start_button():
-	if not lobby_manager.is_host():
+func _on_member_updated(member: LobbyMember) -> void:
+	if _entries_by_steam_id.has(member.steam_id):
+		_entries_by_steam_id[member.steam_id].update_from_member(member)
+	_update_start_button()
+
+func _on_member_left(steam_id: int, _reason: LobbyTypes.LeaveReason) -> void:
+	if _entries_by_steam_id.has(steam_id):
+		var entry: PlayerEntry = _entries_by_steam_id[steam_id]
+		_entries_by_steam_id.erase(steam_id)
+		entry.queue_free()
+	_update_start_button()
+
+func _on_host_migration_started(_prev_owner_id: int, _new_owner_id: int) -> void:
+	_migrating = true
+	_update_start_button()
+
+func _on_host_migration_completed(_new_owner_id: int) -> void:
+	_migrating = false
+	_update_start_button()
+
+func _on_operation_failed(operation: LobbyTypes.OperationType, error: LobbyError) -> void:
+	if operation == LobbyTypes.OperationType.START_MATCH:
+		printerr("Lobby: %s" % error.message)
+		_update_start_button()
+
+func _update_start_button() -> void:
+	if _migrating:
+		start_button.disabled = true
+		start_button.text = "Migrating host..."
+		return
+
+	if not lobby_service.is_host:
 		start_button.disabled = true
 		start_button.text = "Start Game"
 		return
-	
-	var all_connected: bool = lobby_manager.are_all_members_connected()
+
+	var all_connected: bool = lobby_service.are_all_members_connected()
 	start_button.disabled = not all_connected
 	start_button.text = "Start Game" if all_connected else "Waiting for players..."
 
-func _leave_lobby():
-	lobby_manager.leave_lobby(lobby_id)
-	lobby_id = -1
+func _on_leave_pressed() -> void:
+	lobby_service.leave_lobby()
 
-# called on host
-func _start_game_as_host():
-	if not lobby_manager.are_all_members_connected():
-		return
-	var agent_id_to_peer_id: Dictionary[int, int]
-	var agent_id_to_steam_id: Dictionary[int, int]
-	var agent_datas: Array[Array]
-	
-	var current_agent_id: int = 1
-	
-	var num_lobby_members: int = Steam.getNumLobbyMembers(lobby_id)
-	for player_index in range(0, num_lobby_members):
-		var player_id = Steam.getLobbyMemberByIndex(lobby_id, player_index)
-		
-		agent_id_to_steam_id.set(current_agent_id, player_id)
-		
-		var peer_id: int = network_manager.get_peer_id_for_steam_id(player_id)
-		agent_id_to_peer_id.set(current_agent_id, peer_id)
-		
-		var agent_name = Steam.getFriendPersonaName(player_id)
-		agent_datas.append([
-			current_agent_id,
-			agent_name
-		])
-		
-		current_agent_id += 1
-	
-	_start_game.rpc()
-	AppOrchestrator.get_or_error(self).show_game_as_host(agent_id_to_peer_id, agent_id_to_steam_id, agent_datas)
-	lobby_manager.set_lobby_data(lobby_id, LobbyManager.LobbyDataKey.InProgress, "true")
-
-# called on peers, not host
-@rpc("authority", 'call_remote', 'reliable')
-func _start_game():
-	AppOrchestrator.get_or_error(self).show_game()
+func _on_start_pressed() -> void:
+	lobby_service.start_match()

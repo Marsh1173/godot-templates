@@ -6,36 +6,43 @@ class_name CreateGame
 @onready var visibility_menu: OptionButton = $CenterContainer/VBoxContainer/HBoxContainer2/VisibilityMenu
 @onready var max_players_input: SpinBox = $CenterContainer/VBoxContainer/HBoxContainer/MaxPlayersInput
 
-var lobby_manager: LobbyManager
+var lobby_service: LobbyService
 
-func _ready():
+func _ready() -> void:
 	set_not_loading()
-	
-	lobby_manager = AppOrchestrator.get_or_error(self).lobby_manager
-	lobby_manager.lobby_created.connect(_on_lobby_created)
 
-func set_loading():
+	lobby_service = AppOrchestrator.get_or_error(self).lobby_service
+	lobby_service.lobby_entered.connect(_on_lobby_entered)
+	lobby_service.operation_failed.connect(_on_operation_failed)
+
+func set_loading() -> void:
 	create_button.disabled = true
 	back_button.disabled = true
 	visibility_menu.disabled = true
 	max_players_input.editable = false
-	
+
 	create_button.text = "Creating..."
 
-func _on_lobby_created(_connect_status: Steam.Result, _lobby_id: int):
-	set_not_loading()
-
-func set_not_loading():
+func set_not_loading() -> void:
 	create_button.disabled = false
 	back_button.disabled = false
 	visibility_menu.disabled = false
 	max_players_input.editable = true
-	
+
 	create_button.text = "Create"
 
-func _on_create_button_pressed():
-	var max_players: int = floor(max_players_input.value)
-	var visibility: Steam.LobbyType = visibility_menu.get_selected_id() as Steam.LobbyType
-	
-	set_loading()
-	lobby_manager.create_lobby(visibility, max_players)
+func _on_lobby_entered(_info: LobbyInfo) -> void:
+	set_not_loading()
+
+func _on_operation_failed(operation: LobbyTypes.OperationType, error: LobbyError) -> void:
+	if operation == LobbyTypes.OperationType.CREATE:
+		set_not_loading()
+		printerr("CreateGame: %s" % error.message)
+
+func _on_create_button_pressed() -> void:
+	var config := LobbyCreateConfig.new()
+	config.max_players = int(floor(max_players_input.value))
+	config.visibility = visibility_menu.get_selected_id() as LobbyTypes.LobbyVisibility
+
+	if lobby_service.create_lobby(config):
+		set_loading()
