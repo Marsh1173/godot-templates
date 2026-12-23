@@ -21,13 +21,14 @@ func queue_action(action: Action):
 		# If it's a locally applied action, send to host AND apply locally
 		if multiplayer.get_unique_id() == owner_peer_id and action.is_locally_applied_action():
 			action_buffer.append(action)
-		var serialized_action = action.to_dict()
-		send_action.rpc_id(1, serialized_action)
+		var serialized_action = Serializer.encode(action)
+		if serialized_action != null:
+			send_action.rpc_id(1, serialized_action)
 
 @rpc("any_peer", "call_remote", "reliable")
-func send_action(data: Dictionary):
+func send_action(data: PackedByteArray):
 	if multiplayer.get_remote_sender_id() == owner_peer_id:
-		var deserialized_action: Action = Action.from_dict(data)
+		var deserialized_action: Action = Serializer.decode(data, Action)
 		if deserialized_action:
 			queue_action(deserialized_action)
 

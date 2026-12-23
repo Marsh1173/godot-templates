@@ -1,5 +1,5 @@
 class_name Action
-extends RefCounted
+extends SerializableStruct
 
 enum Name {
 	StartJump,
@@ -22,13 +22,5 @@ func is_locally_applied_action() -> bool:
 	return name == Name.StartJump or\
 		name == Name.StopJump
 
-static var _serialization_config: Dictionary[String, int] = {
-	"name": TYPE_INT,
-}
-
-static var _serialization_key = Serialization.register("Action", _serialization_config)
-
-static func from_dict(data: Dictionary) -> Action:
-	return Serialization.get_config(_serialization_key)["from_dict"].call(data, Action.new)
-func to_dict() -> Dictionary:
-	return Serialization.get_config(_serialization_key)["to_dict"].call(self)
+func serialize(ctx: StreamContext) -> void:
+	name = ctx.enum_val(name, Name)
